@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>THE OTHER SIDE — Protótipo</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#08090d;color:#eee;font-family:Georgia,serif;overflow:hidden}
+#game{display:block;width:100vw;height:100vh;height:100dvh;background:#090a10;image-rendering:pixelated;touch-action:none}
+#hud{position:fixed;inset:0;pointer-events:none}
+#top{position:absolute;top:12px;left:14px;right:14px;display:flex;justify-content:space-between;gap:8px;font:12px monospace;color:#d9d4df;text-shadow:0 2px 4px #000}
+#objective{position:absolute;top:40px;left:14px;font:12px monospace;color:#c6bdc9;text-shadow:0 2px 4px #000}
+#message{position:absolute;left:50%;bottom:14%;transform:translateX(-50%);width:min(88vw,650px);padding:12px 16px;background:#080910d9;border:1px solid #777080;text-align:center;font:15px/1.45 Georgia,serif;display:none}
+#hint{position:absolute;left:50%;bottom:5%;transform:translateX(-50%);font:12px monospace;color:#fff;background:#0009;padding:7px 10px}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#ffffff88;font:18px monospace}
+#overlay{display:none;position:fixed;inset:0;z-index:5;align-items:center;justify-content:center;padding:18px;background:#050509e8}
+#fullscreen{position:absolute;top:12px;right:14px;pointer-events:auto;padding:8px 10px;font:11px monospace;background:#16151bdc;border-color:#8e8794a8}
+.panel{width:min(92vw,620px);border:1px solid #655d6e;background:#0c0d13ee;padding:26px;box-shadow:0 15px 70px #000}
+h1{font: bold clamp(30px,7vw,54px) Georgia,serif;letter-spacing:5px;margin:0 0 6px}
+.sub{font:11px monospace;letter-spacing:3px;color:#b8aebd;margin-bottom:22px}
+p{line-height:1.55;color:#d6d1d8}
+button{border:1px solid #aaa0b1;background:#211e29;color:white;padding:12px 18px;font:13px monospace;cursor:pointer}
+button:active{background:#51465b}
+.small{font:11px/1.5 monospace;color:#a9a2ae}
+#touch{position:fixed;inset:auto 12px 12px 12px;display:none;justify-content:space-between;align-items:end;pointer-events:none;z-index:3}
+.pad{display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px;gap:4px;pointer-events:auto}
+.pad button,.actions button{padding:0;background:#16151bc9;border:1px solid #8e8794a8;border-radius:8px;font-size:18px;touch-action:none}
+.pad .up{grid-column:2}.pad .left{grid-column:1;grid-row:2}.pad .down{grid-column:2;grid-row:2}.pad .right{grid-column:3;grid-row:2}
+.actions{display:flex;gap:6px;pointer-events:auto}.actions button{width:52px;height:48px;font-size:11px}
+@media(pointer:coarse){#touch{display:flex}#hint{bottom:82px}#message{bottom:145px}}
+/* Em celulares na vertical, gira toda a experiência para o formato paisagem. */
+@media (orientation:portrait){
+ #game,#hud,#touch,#overlay{position:fixed;width:100vh;height:100vw;left:calc((100vw - 100vh)/2);top:calc((100vh - 100vw)/2);right:auto;bottom:auto;transform:rotate(90deg);transform-origin:center center}
+ #game{max-width:none;max-height:none}
+ #hud{inset:auto}
+ #touch{inset:auto;display:flex;padding:0 12px 12px;width:100vh;height:100vw}
+ #overlay{inset:auto;padding:14px}
+ #overlay .panel{width:min(92vh,620px);max-height:90vw;overflow:auto;padding:18px}
+ #overlay h1{font-size:clamp(26px,6vh,48px)}
+ #message{width:min(82vh,650px);bottom:14%}
+ #hint{bottom:5%}
+}
+
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div id="top"><span>THE OTHER SIDE</span><span id="clues">PISTAS: 0/5</span></div>
+ <button id="fullscreen" type="button" aria-label="Alternar tela cheia">TELA CHEIA ⛶</button>
+ <div id="objective">Encontre a lanterna e investigue a casa.</div>
+ <div id="cross">+</div>
+ <div id="hint">WASD mover · Mouse olhar · E interagir · F lanterna · H esconder</div>
+ <div id="message"></div>
+</div>
+<div id="overlay"><div class="panel" id="intro"></div></div>
+<div id="touch">
+ <div class="pad">
+  <button class="up" data-key="w">▲</button><button class="left" data-key="a">◀</button><button class="down" data-key="s">▼</button><button class="right" data-key="d">▶</button>
+ </div>
+ <div class="actions"><button id="look">OLHAR<br>↔</button><button id="interact">USAR<br>E</button><button id="light">LUZ<br>F</button><button id="hide">ESCONDER<br>H</button></div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const msg=document.getElementById('message'),obj=document.getElementById('objective'),cluesUI=document.getElementById('clues'),hint=document.getElementById('hint');
+let W=640,H=400,zbuf=[],started=false,flash=false,hidden=false,ending=false,dialogTimer=0;
+const map=[
+"################",
+"#....#....#....#",
+"#....#....#....#",
+"#..............#",
+"#....#....#....#",
+"#..............#",
+"#....#....#....#",
+"#..............#",
+"#....#....#....#",
+"#....#....#....#",
+"#..............#",
+"################"
+].map(r=>r.split('').map(c=>c==='#'?1:0));
+const player={x:2.4,y:2.5,a:0.15};
+const keys={};
+let hasFlash=false,clueCount=0,got=new Set(),lastTime=0,walk=0,narrationStep=0;
+const wakePoint={x:player.x,y:player.y};
+const things=[
+ {id:'flash',x:3.5,y:2.5,name:'Lanterna antiga',desc:'Você encontrou uma lanterna. A pilha ainda parece funcionar.',kind:'item'},
+ {id:'gloves',x:4.1,y:3.4,name:'Luvas de couro',desc:'Um par de luvas guardado no armário. Você decide levá-las.',kind:'item'},
+ {id:'photo',x:2.3,y:6.8,name:'Fotografia rasgada',desc:'Uma fotografia mostra seu tio ao lado de uma mulher. O rosto dela foi parcialmente rasgado.',kind:'clue'},
+ {id:'brush',x:7.7,y:2.4,name:'Escova de cabelo',desc:'Há fios longos presos na escova. Ela parece ter sido usada recentemente.',kind:'clue'},
+ {id:'dress',x:8.5,y:6.7,name:'Vestido no armário',desc:'Um vestido feminino está pendurado no fundo do armário. Por que estaria aqui?',kind:'clue'},
+ {id:'note',x:12.7,y:2.5,name:'Bilhete amassado',desc:'“Não consigo mais fingir que está tudo bem.” A letra parece familiar.',kind:'clue'},
+ {id:'earring',x:12.2,y:6.7,name:'Brinco no chão',desc:'Um pequeno brinco está perto da escada. Você sente que já o viu antes.',kind:'clue'},
+ {id:'door',x:13.2,y:9.6,name:'Quarto do tio',desc:'A porta está entreaberta. Você sente que a resposta está lá dentro.',kind:'final'}
+];
+const hides=[{x:3.1,y:8.6,n:'embaixo da cama'},{x:8.7,y:9.5,n:'dentro do guarda-roupa'},{x:11.4,y:4.7,n:'embaixo da mesa'}];
+function resize(){const d=Math.min(devicePixelRatio||1,1.5);const portrait=innerHeight>innerWidth;canvas.width=Math.floor((portrait?innerHeight:innerWidth)*d);canvas.height=Math.floor((portrait?innerWidth:innerHeight)*d);W=canvas.width;H=canvas.height;ctx.imageSmoothingEnabled=false}
+addEventListener('resize',resize);resize();
+function say(t,ms=4500){msg.textContent=t;msg.style.display='block';dialogTimer=performance.now()+ms}
+function wall(x,y){return !map[Math.floor(y)]||map[Math.floor(y)][Math.floor(x)]!==0}
+function move(dx,dy){if(!wall(player.x+dx,player.y))player.x+=dx;if(!wall(player.x,player.y+dy))player.y+=dy}
+function nearest(list){let best=null,bd=99;for(const t of list){const d=Math.hypot(t.x-player.x,t.y-player.y);if(d<bd){bd=d;best=t}}return bd<1.45?best:null}
+function interact(){
+ if(hidden){hidden=false;say('Você sai do esconderijo. O corredor continua em silêncio.');return}
+ const t=nearest(things.filter(t=>!got.has(t.id)||t.kind==='final'));
+ if(!t){say('Nada ao alcance. Explore os cômodos com cuidado.',1800);return}
+ if(t.id==='flash'){hasFlash=true;flash=true;got.add(t.id);say(t.desc+' A lanterna acendeu.');obj.textContent='Encontre as luvas de couro no armário.';return}
+ if(t.id==='gloves'){got.add(t.id);say(t.desc);obj.textContent='Investigue os cômodos e encontre pistas.';return}
+ if(t.kind==='clue'&&!got.has(t.id)){got.add(t.id);clueCount++;cluesUI.textContent=`PISTAS: ${clueCount}/5`;say(t.desc);if(clueCount>=5)obj.textContent='As pistas apontam para o quarto no fim do corredor.';return}
+ if(t.id==='door'){if(clueCount<5){say('Você ainda sente que falta descobrir alguma coisa. Procure mais pistas pela casa.');return}startEnding()}
+}
+function hide(){if(hidden){hidden=false;say('Você sai do esconderijo.');return}const h=nearest(hides);if(h){hidden=true;say('Você se esconde '+h.n+'. Pressione H novamente para sair.',2500)}else say('Não há esconderijo perto o suficiente.',1800)}
+function startEnding(){ending=true;document.getElementById('overlay').style.display='flex';document.getElementById('intro').innerHTML=`<h1>THE OTHER SIDE</h1><div class="sub">A VERDADE</div><p>Ao entrar no quarto, você encontra fotografias antigas. Em todas elas, o homem que você procurava é você.</p><p>O “tio” nunca existiu. A casa é sua. A mulher das fotografias era sua esposa. As lembranças foram reorganizadas em sua mente para que você não encarasse o que aconteceu.</p><p>A câmera se afasta. Pela primeira vez, você vê seu próprio rosto refletido no espelho. Do lado de fora, luzes policiais atravessam a janela.</p><p class="small">VOCÊ NUNCA ESTEVE PROCURANDO POR ELE.</p><button onclick="location.reload()">JOGAR NOVAMENTE</button>`}
+function cast(){
+ const fov=Math.PI/3,cols=Math.ceil(W/2),step=fov/cols;
+ zbuf.length=cols;
+ for(let i=0;i<cols;i++){
+  const ra=player.a-fov/2+i*step,rx=Math.cos(ra),ry=Math.sin(ra);
+  let d=0,hit=0,side=0,x=player.x,y=player.y;
+  const ddx=Math.abs(1/(rx||.0001)),ddy=Math.abs(1/(ry||.0001));
+  let mx=Math.floor(x),my=Math.floor(y),sx=rx<0?-1:1,sy=ry<0?-1:1;
+  let sxD=(rx<0?x-mx:mx+1-x)*ddx,syD=(ry<0?y-my:my+1-y)*ddy;
+  for(let k=0;k<40;k++){if(sxD<syD){sxD+=ddx;mx+=sx;side=0}else{syD+=ddy;my+=sy;side=1}if(!map[my]||map[my][mx]!==0){hit=1;break}}
+  d=side===0?(mx-x+(1-sx)/2)/(rx||.0001):(my-y+(1-sy)/2)/(ry||.0001);d=Math.max(.1,d);zbuf[i]=d;
+  const wh=Math.min(H*2,H/d),top=(H-wh)/2;
+  const shade=Math.max(20,125-d*12-(side?22:0));
+  ctx.fillStyle=`rgb(${shade*.78},${shade*.76},${shade*.86})`;ctx.fillRect(i*2,top,2,wh);
+  ctx.fillStyle=`rgba(0,0,0,${Math.min(.75,.25+d*.045)})`;ctx.fillRect(i*2,top,2,wh);
+ }
+}
+function drawSprites(){
+ const all=things.filter(t=>!got.has(t.id)||t.kind==='final').concat(hides.map((h,i)=>({x:h.x,y:h.y,id:'hide'+i,kind:'hide',name:'Esconderijo'})));
+ all.sort((a,b)=>Math.hypot(b.x-player.x,b.y-player.y)-Math.hypot(a.x-player.x,a.y-player.y));
+ for(const t of all){
+  const dx=t.x-player.x,dy=t.y-player.y,dist=Math.hypot(dx,dy),ang=Math.atan2(dy,dx)-player.a;
+  const norm=Math.atan2(Math.sin(ang),Math.cos(ang));if(Math.abs(norm)>Math.PI/3||dist<.25)continue;
+  const sx=(.5+norm/(Math.PI/3))*W,sz=Math.min(H*.65,H/dist*.38),sy=H/2+sz*.25;
+  const zi=Math.max(0,Math.min(zbuf.length-1,Math.floor(sx/2)));if(dist>zbuf[zi]+.15)continue;
+  if(t.kind==='hide'){ctx.fillStyle='#332e35';ctx.fillRect(sx-sz*.35,sy-sz*.45,sz*.7,sz*.5);ctx.fillStyle='#a99eaa';ctx.fillRect(sx-sz*.35,sy-sz*.45,sz*.7,3)}
+  else{
+   const color=t.kind==='final'?'#77717b':t.kind==='clue'?'#9b777e':t.id==='flash'?'#c4b58d':'#777';
+   ctx.fillStyle=color;ctx.fillRect(sx-sz*.17,sy-sz*.38,sz*.34,sz*.5);
+   ctx.fillStyle='#d0c5b5';ctx.fillRect(sx-sz*.1,sy-sz*.55,sz*.2,sz*.18);
+  }
+ }
+}
+function render(){
+ const g=ctx.createLinearGradient(0,0,0,H/2);g.addColorStop(0,'#080910');g.addColorStop(1,'#292532');ctx.fillStyle=g;ctx.fillRect(0,0,W,H/2);
+ const fl=ctx.createLinearGradient(0,H/2,0,H);fl.addColorStop(0,'#39313a');fl.addColorStop(1,'#100f15');ctx.fillStyle=fl;ctx.fillRect(0,H/2,W,H/2);
+ cast();drawSprites();
+ if(flash&&hasFlash){const grd=ctx.createRadialGradient(W/2,H*.51,4,W/2,H*.51,H*.52);grd.addColorStop(0,'#ffffff12');grd.addColorStop(.5,'#fff9d20b');grd.addColorStop(1,'#000000d9');ctx.fillStyle=grd;ctx.fillRect(0,0,W,H)}
+ else{ctx.fillStyle='#00000070';ctx.fillRect(0,0,W,H)}
+ if(!flash&&!hidden){const v=ctx.createRadialGradient(W/2,H/2,H*.12,W/2,H/2,H*.8);v.addColorStop(0,'#00000000');v.addColorStop(1,'#00000088');ctx.fillStyle=v;ctx.fillRect(0,0,W,H)}
+ if(hidden){ctx.fillStyle='#030306dd';ctx.fillRect(0,0,W,H);ctx.fillStyle='#b9b0bd';ctx.font=`${Math.max(12,W*.018)}px monospace`;ctx.textAlign='center';ctx.fillText('ESCONDIDO — H para sair',W/2,H*.82)}
+ // subtle retro scanlines
+ ctx.fillStyle='#00000018';for(let y=0;y<H;y+=4)ctx.fillRect(0,y,W,1);
+}
+function loop(ts){
+ const dt=Math.min(.04,(ts-lastTime)/1000||0);lastTime=ts;
+ if(started&&!ending){
+  if(!hidden){let speed=2.0*dt;if(keys.w||keys.ArrowUp)move(Math.cos(player.a)*speed,Math.sin(player.a)*speed);if(keys.s||keys.ArrowDown)move(-Math.cos(player.a)*speed,-Math.sin(player.a)*speed);if(keys.a||keys.ArrowLeft)move(Math.cos(player.a-Math.PI/2)*speed,Math.sin(player.a-Math.PI/2)*speed);if(keys.d||keys.ArrowRight)move(Math.cos(player.a+Math.PI/2)*speed,Math.sin(player.a+Math.PI/2)*speed)}
+  const traveled=Math.hypot(player.x-wakePoint.x,player.y-wakePoint.y);
+  if(narrationStep===0 && ts>2200){say('...');narrationStep=1;}
+  if(narrationStep===1 && traveled>.45){say('Você desperta lentamente. Sua cabeça está pesada. Onde está a lanterna?',4200);narrationStep=2;}
+  if(narrationStep===2 && traveled>1.15){say('O quarto está silencioso. Há caixas e roupas espalhadas pelo sótão.',4200);narrationStep=3;}
+  if(narrationStep===3 && traveled>2.0){say('Um ruído distante vem do andar de baixo. Talvez seja melhor investigar.',4500);narrationStep=4;}
+  const near=nearest(things.filter(t=>!got.has(t.id)||t.kind==='final'));
+  const hideNear=nearest(hides);
+  hint.textContent=hidden?'H para sair do esconderijo':near?'E — '+near.name:hideNear?'H — esconder-se':'WASD mover · E interagir · F lanterna · H esconder';
+  if(dialogTimer&&ts>dialogTimer){msg.style.display='none';dialogTimer=0}
+ }
+ render();requestAnimationFrame(loop)
+}
+requestAnimationFrame(loop);
+function start(){
+ if(started)return;
+ started=true;
+ document.getElementById('overlay').style.display='none';
+ msg.style.display='none';
+ obj.textContent='Explore o sótão.';
+}
+window.startGame=start;
+start();
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='e'&&started)interact();if(e.key.toLowerCase()==='f'&&started){if(hasFlash){flash=!flash;say(flash?'Lanterna ligada.':'Lanterna desligada.',1200)}else say('Você ainda não encontrou a lanterna.',1500)}if(e.key.toLowerCase()==='h'&&started)hide()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.addEventListener('mousemove',e=>{if(started&&!ending&&document.pointerLockElement===canvas&&!hidden)player.a+=e.movementX*.0025});
+canvas.addEventListener('click',()=>{if(started&&matchMedia('(pointer:fine)').matches)canvas.requestPointerLock?.()});
+let touchX=null;
+canvas.addEventListener('touchstart',e=>{if(e.touches.length){touchX=e.touches[0].clientX}},{passive:true});
+canvas.addEventListener('touchmove',e=>{if(touchX!==null&&e.touches.length){const nx=e.touches[0].clientX;player.a+=(nx-touchX)*.008;touchX=nx}},{passive:true});
+canvas.addEventListener('touchend',()=>touchX=null);
+document.querySelectorAll('[data-key]').forEach(b=>{const k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false))});
+document.getElementById('interact').onclick=interact;document.getElementById('light').onclick=()=>{if(hasFlash)flash=!flash;else say('Você ainda não encontrou a lanterna.')};document.getElementById('hide').onclick=hide;
+let lookDir=0;document.getElementById('look').addEventListener('pointerdown',e=>{lookDir=e.clientX;});document.getElementById('look').addEventListener('pointermove',e=>{if(e.buttons)player.a+=(e.movementX||0)*.015});
+
+const fullscreenButton=document.getElementById('fullscreen');
+function updateFullscreenLabel(){
+  fullscreenButton.textContent=document.fullscreenElement?'SAIR DA TELA CHEIA ⛶':'TELA CHEIA ⛶';
+}
+fullscreenButton.addEventListener('click',async()=>{
+  try{
+    if(!document.fullscreenElement){
+      const root=document.documentElement;
+      if(root.requestFullscreen) await root.requestFullscreen();
+      else if(canvas.webkitRequestFullscreen) canvas.webkitRequestFullscreen();
+    }else if(document.exitFullscreen){
+      await document.exitFullscreen();
+    }
+  }catch(err){
+    say('A tela cheia não está disponível neste navegador. Tente pelo menu do navegador.',3000);
+  }
+  updateFullscreenLabel();
+});
+document.addEventListener('fullscreenchange',updateFullscreenLabel);
+})();
+</script>
+</body>
+</html>
